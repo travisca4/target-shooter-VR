@@ -1,6 +1,6 @@
 # Lantern Sky Range
 
-A family target shooting game for Meta Quest. Blast a window open in your own room, then shoot through it at targets in a floating carnival.
+A family target shooting game for Meta Quest. Blast a window open in your own room, then shoot through it into a bigger world. Four themes: Carnival, Reef, Space and Spooky.
 
 **Play:** https://travisca4.github.io/target-shooter-VR/
 
@@ -17,10 +17,19 @@ A family target shooting game for Meta Quest. Blast a window open in your own ro
 
 ## Points
 
-Bullseye 50, 25 or 10 by ring. Balloon 15. Saucer 40. Gold star 100. Spiky purple grump: lose 30.
+Every theme has the same five targets in its own shapes, with the same sizes, speeds and points.
+
+| Target | Carnival | Reef | Space | Spooky | Points |
+| --- | --- | --- | --- | --- | --- |
+| Rings | Bullseye | Bullseye | Bullseye | Bullseye | 50, 25 or 10 |
+| Floaters | Balloon | Jellyfish | Planet | Ghost | 15 |
+| Fast flyers | Saucer | Submarine | Saucer | Witch's hat | 40 |
+| Rare gold | Star | Starfish | Star | Moon | 100 |
+| Spiky grump | | | | | lose 30 |
+
 Hits in a row multiply points: x2 at 5, x3 at 10, x4 at 20.
 
 ## Files
 
-`game.js` is the game, with the settings that are easy to change at the top. There is no build step.
+`game.js` is the game, with the settings that are easy to change at the top. `themes.js` holds the themes, and `shapes.js` the helpers that build them. There is no build step.
 `three.module.js` and `three.core.js` are [three.js](https://threejs.org) 0.187.0 (MIT). `lilita.woff2` is Lilita One (SIL Open Font License).

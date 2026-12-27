@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { rnd, cyl, ball, box, ring, part, join } from './shapes.js';
+import { THEMES } from './themes.js';
 
 /* ---------- Settings that are easy to change ---------- */
 const ROUND = 60; // seconds
@@ -14,7 +16,6 @@ const PANE = { cols: 8, rows: 5, w: 3.2, h: 1.9 }; // the window, in metres, whe
 /* ---------- Scene ---------- */
 const $ = id => document.getElementById(id);
 const say = t => { $('say').textContent = t; };
-const rnd = (a, b) => a + Math.random() * (b - a);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setClearColor(0x000000, 0); // clear, so the real room shows through
@@ -29,47 +30,21 @@ scene.add(camera);
 // Everything but the player and blasters is in `world`, so it can be turned to face the player.
 const world = new THREE.Group();
 scene.add(world);
-world.add(new THREE.HemisphereLight('#cfdcff', '#d9805f', 2.1));
-const sun = new THREE.DirectionalLight('#ffd9a8', 1.8);
+const air = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight();
 sun.position.set(-4, 6, 8);
-world.add(sun);
+world.add(air, sun);
 
-/* Join coloured shapes into one mesh, which keeps the headset fast. */
 // `beyond` marks what is outside the window: it is drawn only where the window has been opened.
 const beyond = m => Object.assign(m, { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc });
 const lit = beyond(new THREE.MeshLambertMaterial({ vertexColors: true }));
 const glow = beyond(new THREE.MeshBasicMaterial({ vertexColors: true }));
 const nearLit = new THREE.MeshLambertMaterial({ vertexColors: true });
-function part(geo, color, pos = [0, 0, 0], rot = [0, 0, 0], scale = [1, 1, 1]) {
-  const m = new THREE.Matrix4().compose(new THREE.Vector3(...pos),
-    new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale));
-  return { geo: (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(m), color: new THREE.Color(color) };
-}
-function join(parts) {
-  const count = parts.reduce((n, p) => n + p.geo.attributes.position.count, 0);
-  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), col = new Float32Array(count * 3);
-  let at = 0;
-  for (const { geo, color } of parts) {
-    pos.set(geo.attributes.position.array, at * 3);
-    nor.set(geo.attributes.normal.array, at * 3);
-    for (let i = 0; i < geo.attributes.position.count; i++) color.toArray(col, (at + i) * 3);
-    at += geo.attributes.position.count;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
-}
-const cyl = (a, b, h, n = 20) => new THREE.CylinderGeometry(a, b, h, n);
-const ball = (r, a = 16, b = 12) => new THREE.SphereGeometry(r, a, b);
-const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 
-{ // Sky
+/* ---------- Themes ---------- */
+let theme = THEMES[0]; // the look in use; setTheme changes it
+function makeSky(t) {
   const g = new THREE.SphereGeometry(120, 32, 32), p = g.attributes.position, c = [];
-  const stops = [[-1, '#4a3a6b'], [-0.25, '#b9617c'], [0.02, '#ffa877'], [0.16, '#d86f86'], [0.42, '#4b4a8f'], [1, '#14224a']]
-    .map(([y, k]) => [y, new THREE.Color(k)]);
-  const k = new THREE.Color();
+  const stops = t.sky.map(([y, k]) => [y, new THREE.Color(k)]), k = new THREE.Color();
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i) / 120;
     let s = 1;
@@ -81,54 +56,33 @@ const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
   g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
   const sky = new THREE.Mesh(g, beyond(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false })));
   sky.renderOrder = -10;
-  world.add(sky);
-
-  const st = [];
-  for (let i = 0; i < 420; i++) {
-    const a = rnd(0, Math.PI * 2), y = rnd(0.3, 1), r = Math.sqrt(1 - y * y);
-    st.push(Math.cos(a) * r * 110, y * 110, Math.sin(a) * r * 110);
-  }
-  const sg = new THREE.BufferGeometry();
-  sg.setAttribute('position', new THREE.Float32BufferAttribute(st, 3));
-  world.add(new THREE.Points(sg, beyond(new THREE.PointsMaterial({ color: '#fff4dc', size: 2.2, sizeAttenuation: false }))));
+  return sky;
 }
-
-const clouds = [];
-{ // Lanterns, islands, clouds
-  const s = [], l = [];
-  // strings of lanterns
-  const cols = ['#ffcf5c', '#ff8a73', '#7fe0d0', '#fff4dc'];
-  for (let i = 0; i <= 48; i++) l.push(part(ball(0.13, 10, 8), cols[i % 4], [(i / 24 - 1) * 10, 7.4 - Math.abs(Math.sin(i / 16 * Math.PI)) * 1.1, -13.5]));
-  // floating islands with carnival tents
-  const isle = (x, y, z, r, tent) => {
-    s.push(part(cyl(r, r * 0.92, r * 0.18, 14), '#4fae8b', [x, y, z]));
-    s.push(part(cyl(r * 0.9, r * 0.12, r * 1.3, 9), '#7a4f78', [x, y - r * 0.72, z]));
-    if (tent) {
-      for (let i = 0; i < 12; i++) {
-        const a = i / 12 * Math.PI * 2, w = Math.PI / 6;
-        s.push(part(new THREE.CylinderGeometry(r * 0.42, r * 0.42, r * 0.4, 1, 1, true, a, w), i % 2 ? '#fff4dc' : tent, [x, y + r * 0.29, z]));
-        s.push(part(new THREE.CylinderGeometry(0.01, r * 0.54, r * 0.42, 1, 1, true, a, w), i % 2 ? '#fff4dc' : tent, [x, y + r * 0.69, z]));
-      }
-      l.push(part(ball(r * 0.06, 8, 6), '#ffcf5c', [x, y + r * 0.93, z]));
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = rnd(0, 6.28), d = r * 0.75;
-      s.push(part(new THREE.ConeGeometry(r * 0.1, r * 0.36, 6), '#2f8374', [x + Math.cos(a) * d, y + r * 0.26, z + Math.sin(a) * d]));
-    }
-  };
-  isle(-17, -2.5, -25, 5, '#e8505b'); isle(18, -1, -28, 5.5, '#3d8fd1'); isle(1, -8, -34, 8, '#f2994a');
-  isle(-33, 4, -36, 5, '#7b61c4'); isle(34, 7, -40, 5); isle(-26, -3, 12, 6, '#3d8fd1'); isle(24, -2, 16, 6, '#e8505b'); isle(0, -5, 32, 7);
-  world.add(new THREE.Mesh(join(s), lit), new THREE.Mesh(join(l), glow));
-
-  const puff = join([part(ball(1.6), '#ffe1d2'), part(ball(1.2), '#ffd3cb', [1.7, -0.2, 0.2]), part(ball(1.1), '#ffd3cb', [-1.6, -0.25, 0]),
-    part(ball(0.8), '#ffc4c2', [2.9, -0.45, 0]), part(ball(0.7), '#ffc4c2', [-2.7, -0.45, 0])]);
-  for (let i = 0; i < 9; i++) {
-    const m = new THREE.Mesh(puff, lit), a = i / 9 * 6.28;
-    m.position.set(Math.sin(a) * rnd(32, 48), rnd(-9, 1), Math.cos(a) * rnd(32, 48));
-    m.scale.setScalar(rnd(1, 1.9)); m.scale.y *= 0.6;
-    m.rotation.y = a;
-    clouds.push(m); world.add(m);
+function makeDots({ color, count, low, near }) { // stars, or bubbles when they are near
+  const at = [];
+  for (let i = 0; i < count; i++) {
+    const a = rnd(0, Math.PI * 2), y = rnd(low, 1), r = Math.sqrt(1 - y * y), d = near ? rnd(14, 60) : 110;
+    at.push(Math.cos(a) * r * d, y * d, Math.sin(a) * r * d);
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  return new THREE.Points(g, beyond(new THREE.PointsMaterial({ color, size: near ? 3 : 2.2, sizeAttenuation: false })));
+}
+// Everything a theme needs is built once, while the page loads, so changing theme mid-game is instant.
+function buildTheme(t) {
+  const place = new THREE.Group(), { s, l, drift, height, speed, count = 9, face } = t.scenery();
+  place.add(makeSky(t), makeDots(t.dots), new THREE.Mesh(join(s), lit), new THREE.Mesh(join(l), glow));
+  const geo = join(drift), movers = [];
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(geo, lit), a = i / count * 6.28 + 0.3, d = rnd(32, 48);
+    m.position.set(Math.sin(a) * d, rnd(...height), Math.cos(a) * d);
+    m.scale.setScalar(rnd(1, 1.9));
+    if (!face) m.rotation.y = a;
+    movers.push(m); place.add(m);
+  }
+  place.visible = false;
+  world.add(place);
+  return Object.assign(t, { place, movers, speed, shapes: t.targets() });
 }
 
 /* ---------- Words drawn on signs ---------- */
@@ -185,20 +139,32 @@ const holes = new THREE.InstancedMesh(new THREE.PlaneGeometry(cw, ch), holeMat, 
 holes.renderOrder = -20; holes.frustumCulled = false;
 const tiles = new THREE.InstancedMesh(new THREE.BoxGeometry(cw * 0.95, ch * 0.95, 0.06), new THREE.MeshLambertMaterial(), CELLS);
 tiles.frustumCulled = false;
-{
-  const cols = ['#ffe1d2', '#ffc9b0', '#ffd98a', '#ffb7a1', '#fff4dc'];
-  for (let i = 0; i < CELLS; i++) tiles.setColorAt(i, new THREE.Color(cols[(i * 7 + Math.floor(i / PANE.cols) * 3) % 5]));
+const W = PANE.w / 2 + 0.05, H = PANE.h / 2 + 0.05;
+function makeFrame(t) {
+  const p = [];
+  for (const k of [-1, 1]) p.push(part(box(W * 2 + 0.1, 0.1, 0.12), t.frame, [0, k * H, 0]), part(box(0.1, H * 2 + 0.1, 0.12), t.frame, [k * W, 0, 0]));
+  for (let i = 0; i <= 16; i++) for (const k of [-1, 1]) p.push(part(ball(0.028, 8, 6), t.bulb, [(i / 8 - 1) * W, k * H, 0.07]));
+  for (let i = 1; i < 10; i++) for (const k of [-1, 1]) p.push(part(ball(0.028, 8, 6), t.bulb, [k * W, (i / 5 - 1) * H, 0.07]));
+  return join(p);
 }
-const trim = [], W = PANE.w / 2 + 0.05, H = PANE.h / 2 + 0.05;
-for (const k of [-1, 1]) {
-  trim.push(part(box(W * 2 + 0.1, 0.1, 0.12), '#e8505b', [0, k * H, 0]), part(box(0.1, H * 2 + 0.1, 0.12), '#e8505b', [k * W, 0, 0]));
-}
-for (let i = 0; i <= 16; i++) for (const k of [-1, 1]) trim.push(part(ball(0.028, 8, 6), '#ffcf5c', [(i / 8 - 1) * W, k * H, 0.07]));
-for (let i = 1; i < 10; i++) for (const k of [-1, 1]) trim.push(part(ball(0.028, 8, 6), '#ffcf5c', [k * W, (i / 5 - 1) * H, 0.07]));
+const frame = new THREE.Mesh(new THREE.BufferGeometry(), nearLit);
 const hint = new Sign(2.6, 0.42, true, 256);
-hint.board('#17264d', '#ffcf5c'); hint.text('Shoot the wall to open it!', 0.5, 0.52, 0.5, '#ffcf5c'); hint.done();
 hint.mesh.position.set(0, H + 0.32, 0.05);
-near.add(holes, tiles, new THREE.Mesh(join(trim), nearLit), hint.mesh);
+near.add(holes, tiles, frame, hint.mesh);
+
+function setTheme(id) {
+  if (theme.place) theme.place.visible = false;
+  theme = THEMES.find(t => t.id === id) || THEMES[0];
+  theme.place.visible = true;
+  const [up, down, much, sunny, bright] = theme.light;
+  air.color.set(up); air.groundColor.set(down); air.intensity = much;
+  sun.color.set(sunny); sun.intensity = bright;
+  frame.geometry = theme.frameShape;
+  for (let i = 0; i < CELLS; i++) tiles.setColorAt(i, tone.set(theme.tiles[(i * 7 + Math.floor(i / PANE.cols) * 3) % 5]));
+  tiles.instanceColor.needsUpdate = true;
+  hint.board(theme.ui.fill, theme.ui.edge); hint.text('Shoot the wall to open it!', 0.5, 0.52, 0.5, theme.ui.edge); hint.done();
+  save('lantern-theme', theme.id);
+}
 
 // A pretend room, for a computer screen or a headset that can't show the real one.
 const room = new THREE.Group();
@@ -229,7 +195,7 @@ function stepWindow(dt) {
 }
 function openCell(c) {
   c.open = true;
-  roomSparks.burst(hitAt.set(c.x * zoom, high + c.y * zoom, -dist + 0.05), '#ffd2b5', 7);
+  roomSparks.burst(hitAt.set(c.x * zoom, high + c.y * zoom, -dist + 0.05), theme.shard, 7);
 }
 function seal() { // close the wall again, ready for the next player
   clearTargets();
@@ -253,42 +219,15 @@ function strikeWall(at, bolt) {
 }
 
 /* ---------- Targets ---------- */
-const SHAPES = {
-  disc: join(['#e8505b', '#fff4dc', '#3d8fd1', '#fff4dc', '#ffcf5c'].map((c, i) =>
-    part(cyl(0.6 - i * 0.12, 0.6 - i * 0.12, 0.08, 28), c, [0, 0, i * 0.012], [Math.PI / 2, 0, 0]))),
-  saucer: join([part(ball(0.55), '#9fb4d8', [0, 0, 0], [0, 0, 0], [1, 0.28, 1]), part(ball(0.27), '#7fe0d0', [0, 0.12, 0]),
-    ...[...Array(8)].map((_, i) => part(ball(0.06, 8, 6), i % 2 ? '#ffcf5c' : '#e8505b', [Math.cos(i * Math.PI / 4) * 0.52, 0, Math.sin(i * Math.PI / 4) * 0.52]))]),
-  prickle: join([part(ball(0.32), '#7b3fa0'), part(ball(0.07, 8, 6), '#ffffff', [-0.11, 0.08, 0.28]), part(ball(0.07, 8, 6), '#ffffff', [0.11, 0.08, 0.28]),
-    part(ball(0.035, 8, 6), '#17264d', [-0.1, 0.07, 0.34]), part(ball(0.035, 8, 6), '#17264d', [0.1, 0.07, 0.34]),
-    part(box(0.16, 0.03, 0.03), '#17264d', [-0.12, 0.17, 0.3], [0, 0, -0.45]), part(box(0.16, 0.03, 0.03), '#17264d', [0.12, 0.17, 0.3], [0, 0, 0.45]),
-    ...[...Array(22)].map((_, i) => {
-      const y = 1 - (i + 0.5) / 11, r = Math.sqrt(1 - y * y), a = i * 2.4;
-      const d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
-      const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d));
-      return part(new THREE.ConeGeometry(0.06, 0.2, 5), '#c77be8', d.multiplyScalar(0.38).toArray(), [e.x, e.y, e.z]);
-    }).filter(p => { p.geo.computeBoundingBox(); return p.geo.boundingBox.max.z < 0.42; })]),
-};
-{
-  const sh = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = i * Math.PI / 5 + Math.PI / 2, r = i % 2 ? 0.2 : 0.46;
-    sh[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
-  }
-  SHAPES.star = join([part(new THREE.ExtrudeGeometry(sh, { depth: 0.1, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }), '#ffc933', [0, 0, -0.05])]);
-}
-const BALLOONS = ['#e8505b', '#3d8fd1', '#7fe0d0', '#f2994a', '#f7a8c4'].map(c => ({ color: c, geo: join([
-  part(ball(0.36, 18, 14), c, [0, 0, 0], [0, 0, 0], [1, 1.18, 1]), part(new THREE.ConeGeometry(0.07, 0.1, 8), c, [0, -0.46, 0]),
-  part(ball(0.07, 8, 6), '#ffffff', [-0.13, 0.17, 0.27]), part(cyl(0.008, 0.008, 0.7, 4), '#fff4dc', [0, -0.85, 0])]) }));
 const RADIUS = { balloon: 0.4, saucer: 0.42, star: 0.42, prickle: 0.42 };
-const TINT = { saucer: '#9fdcff', star: '#ffcf5c', prickle: '#c77be8' };
 
 let targets = [];
 let eye = 1.6; // the player's eye height, so targets suit a child, an adult, or someone sitting down
 function addTarget(kind) {
   const L = LEVELS[game.level], side = Math.random() < 0.5 ? -1 : 1;
-  const b = BALLOONS[Math.random() * BALLOONS.length | 0];
-  const mesh = new THREE.Mesh(kind === 'balloon' ? b.geo : SHAPES[kind], lit);
-  const t = { kind, mesh, side, age: 0, phase: rnd(0, 6.28), size: L.size, r: (RADIUS[kind] || 0.6) * L.size, tint: kind === 'balloon' ? b.color : TINT[kind],
+  const S = theme.shapes, b = S.balloon[Math.random() * S.balloon.length | 0];
+  const mesh = new THREE.Mesh(kind === 'balloon' ? b.geo : S[kind], lit);
+  const t = { kind, mesh, side, age: 0, phase: rnd(0, 6.28), size: L.size, r: (RADIUS[kind] || 0.6) * L.size, tint: kind === 'balloon' ? b.color : theme.tint[kind],
     x: rnd(-5.5, 5.5), y: eye + rnd(-0.6, 1.9), z: rnd(-11, -7), v: L.speed * rnd(0.85, 1.2), life: 99 };
   if (kind === 'star') t.life = 3 / L.speed;
   if (kind === 'saucer') t.z = rnd(-13, -10);
@@ -335,41 +274,58 @@ const menuSigns = Object.entries(LEVELS).map(([id, L], i) => {
   const s = new Sign(1.9, 1.1);
   return { kind: 'sign', id, L, s, mesh: s.mesh, x: (i - 1) * 2.25, half: [0.95, 0.55], tint: L.color };
 });
+const themeSigns = THEMES.map((look, i) => {
+  const s = new Sign(1.55, 0.72);
+  return { kind: 'sign', look, s, mesh: s.mesh, x: (i - (THEMES.length - 1) / 2) * 1.75, half: [0.775, 0.36], tint: look.ui.edge };
+});
+const signHeight = t => eye - (t.look ? 1.35 : 0.1);
+function drawThemeSigns() { // each sign wears its own theme's colours, and the chosen one is filled in
+  for (const { s, look } of themeSigns) {
+    const on = look === theme, { fill, edge } = look.ui;
+    s.board(on ? edge : fill, on ? '#ffffff' : edge);
+    s.text(look.name, 0.5, 0.52, 0.42, on ? fill : edge);
+    s.done();
+  }
+}
 function showMenu() {
+  drawThemeSigns();
+  for (const t of themeSigns) { t.mesh.position.set(t.x, signHeight(t), -6); world.add(t.mesh); targets.push(t); }
   for (const m of menuSigns) {
-    m.s.board('#17264d', m.L.color);
+    m.s.board(theme.ui.fill, m.L.color);
     m.s.text(m.L.name, 0.5, 0.4, 0.34, m.L.color);
     m.s.text(best(m.id) ? `Best ${best(m.id)}` : { rookie: 'Big and slow', regular: 'Just right', pro: 'Small and fast' }[m.id], 0.5, 0.73, 0.17, '#fff4dc');
     m.s.done();
-    m.mesh.position.set(m.x, eye - 0.1, -6);
+    m.mesh.position.set(m.x, signHeight(m), -6);
     world.add(m.mesh);
     targets.push(m);
   }
 }
 
-/* ---------- Best scores, kept in this browser ---------- */
+/* ---------- Best scores and the chosen theme, kept in this browser ---------- */
 const memory = {};
-const best = id => { try { return +localStorage.getItem('lantern-best-' + id) || memory[id] || 0; } catch { return memory[id] || 0; } };
-const saveBest = (id, n) => { memory[id] = n; try { localStorage.setItem('lantern-best-' + id, n); } catch { /* private mode */ } };
+const load = key => { try { return localStorage.getItem(key) ?? memory[key]; } catch { return memory[key]; } };
+const save = (key, v) => { memory[key] = v; try { localStorage.setItem(key, v); } catch { /* private mode */ } };
+const best = id => +load('lantern-best-' + id) || 0;
+const saveBest = (id, n) => save('lantern-best-' + id, n);
 
 /* ---------- Game flow ---------- */
 const game = { state: 'break', level: 'regular', left: ROUND, score: 0, streak: 0, top: 0, shots: 0, hits: 0, spawn: 0, wait: 0, last: null, id: 0 };
 const times = () => game.streak >= 20 ? 4 : game.streak >= 10 ? 3 : game.streak >= 5 ? 2 : 1;
 function drawBoard() {
-  const b = board;
-  b.board('#17264d', '#ffcf5c');
+  const b = board, { fill, edge, label } = theme.ui;
+  b.board(fill, edge);
   if (game.state === 'play' || game.state === 'count') {
-    b.text('Score', 0.17, 0.24, 0.13, '#7fe0d0'); b.text(game.score, 0.17, 0.6, 0.36, '#fff4dc');
-    b.text('Time', 0.5, 0.24, 0.13, '#7fe0d0'); b.text(Math.ceil(game.left), 0.5, 0.6, 0.46, game.left <= 10 ? '#ff8a73' : '#ffcf5c');
-    b.text('Streak ' + game.streak, 0.83, 0.24, 0.13, '#7fe0d0'); b.text('x' + times(), 0.83, 0.6, 0.36, '#fff4dc');
+    b.text('Score', 0.17, 0.24, 0.13, label); b.text(game.score, 0.17, 0.6, 0.36, '#fff4dc');
+    b.text('Time', 0.5, 0.24, 0.13, label); b.text(Math.ceil(game.left), 0.5, 0.6, 0.46, game.left <= 10 ? '#ff8a73' : edge);
+    b.text('Streak ' + game.streak, 0.83, 0.24, 0.13, label); b.text('x' + times(), 0.83, 0.6, 0.36, '#fff4dc');
   } else if (game.last) {
     const l = game.last;
-    b.text(l.record ? 'New best!' : 'Time’s up!', 0.5, 0.2, 0.17, l.record ? '#ffcf5c' : '#7fe0d0');
+    b.text(l.record ? 'New best!' : 'Time’s up!', 0.5, 0.2, 0.17, l.record ? edge : label);
     b.text(`${l.score} points`, 0.5, 0.5, 0.31, '#fff4dc');
-    b.text(`${l.name}   Hits ${l.acc}%   Top streak ${l.top}`, 0.5, 0.8, 0.12, '#ffcf5c');
+    b.text(`${l.name}   Hits ${l.acc}%   Top streak ${l.top}`, 0.5, 0.8, 0.12, edge);
   } else {
-    b.text('Lantern Sky Range', 0.5, 0.36, 0.29, '#ffcf5c');
-    b.text('Shoot a sign below to start', 0.5, 0.72, 0.16, '#fff4dc');
+    b.text(theme.title, 0.5, 0.36, 0.29, edge);
+    b.text('Shoot a theme, then a level', 0.5, 0.72, 0.15, '#fff4dc');
   }
   b.done();
 }
@@ -378,7 +334,7 @@ function placeBoards() {
   board.mesh.rotation.x = 0.18;
   big.mesh.position.set(0, eye + 0.3, -6);
   high = eye + 0.05; zoom = dist / 2;
-  for (const t of targets) if (t.kind === 'sign') t.mesh.position.y = eye - 0.1;
+  for (const t of targets) if (t.kind === 'sign') t.mesh.position.y = signHeight(t);
 }
 function clearTargets() { while (targets.length) removeTarget(targets[0]); }
 function toMenu() {
@@ -398,7 +354,7 @@ function showBig(s) {
   big.g.lineJoin = 'round'; big.g.lineWidth = 22; big.g.strokeStyle = '#17264d';
   big.g.font = `${0.7 * big.c.height}px ${FONT}`; big.g.textAlign = 'center'; big.g.textBaseline = 'middle';
   big.g.strokeText(s, big.c.width / 2, big.c.height / 2);
-  big.text(s, 0.5, 0.5, 0.7, '#ffcf5c');
+  big.text(s, 0.5, 0.5, 0.7, theme.ui.edge);
   big.done(); big.mesh.visible = true;
 }
 function endRound() {
@@ -447,7 +403,7 @@ function hit(t, at, bolt) {
   const pan = THREE.MathUtils.clamp(at.x / 8, -1, 1);
   if (t.kind === 'sign') {
     burst(at, t.tint, 16); sound.pop(pan); buzz(bolt.src, 0.8, 80);
-    startRound(t.id);
+    if (t.look) { setTheme(t.look.id); clearTargets(); toMenu(); sound.star(pan); } else startRound(t.id);
     return;
   }
   removeTarget(t);
@@ -464,7 +420,7 @@ function hit(t, at, bolt) {
       const d = Math.hypot(at.x - t.mesh.position.x, at.y - t.mesh.position.y) / t.r;
       bull = d < 0.34;
       pts = bull ? 50 : d < 0.67 ? 25 : 10;
-      t.tint = bull ? '#ffcf5c' : '#e8505b';
+      t.tint = bull ? theme.ui.edge : theme.frame;
     }
     const n = pts * times();
     game.score += n;
@@ -577,7 +533,7 @@ function makeBlaster(color) {
   g.add(new THREE.Mesh(join([
     part(box(0.05, 0.065, 0.17), color, [0, 0, 0.03]), part(ball(0.036), '#fff4dc', [0, 0.012, 0.115]),
     part(cyl(0.024, 0.028, 0.12, 14), '#fff4dc', [0, 0.005, -0.1], [Math.PI / 2, 0, 0]),
-    part(new THREE.TorusGeometry(0.034, 0.01, 8, 18), '#ffcf5c', [0, 0.005, -0.09]), part(new THREE.TorusGeometry(0.03, 0.01, 8, 18), '#ffcf5c', [0, 0.005, -0.125]),
+    part(ring(0.034, 0.01, 18), '#ffcf5c', [0, 0.005, -0.09]), part(ring(0.03, 0.01, 18), '#ffcf5c', [0, 0.005, -0.125]),
     part(cyl(0.032, 0.026, 0.035, 14), '#ff7a2f', [0, 0.005, -0.17], [Math.PI / 2, 0, 0]),
     part(box(0.036, 0.11, 0.045), '#fff4dc', [0, -0.075, 0.07], [0.3, 0, 0]), part(box(0.008, 0.022, 0.008), '#ff7a2f', [0, 0.043, -0.03])]), nearLit));
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 1, 5).rotateX(Math.PI / 2).translate(0, 0, -0.5),
@@ -660,7 +616,7 @@ const sound = {
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     s.connect(f).connect(g).connect(p).connect(this.out); s.start(t); s.stop(t + dur);
   },
-  pew(alt) { this.tone(alt ? 1150 : 980, 240, 0.13, 0.22, 'triangle'); },
+  pew(alt) { const [from, to, type] = theme.pew, k = alt ? 1.17 : 1; this.tone(from * k, to * k, 0.13, type === 'triangle' || type === 'sine' ? 0.24 : 0.09, type); },
   pop(pan) { this.hiss(0.12, 1, 1400, pan); this.tone(420, 130, 0.1, 0.4, 'sine', 0, pan); },
   crunch(pan) { this.hiss(0.25, 1, 500, pan); this.tone(190, 60, 0.2, 0.5, 'triangle', 0, pan); },
   ding(pan, bull) { this.tone(1320, 1310, 0.35, 0.3, 'sine', 0, pan); if (bull) this.tone(1980, 1970, 0.5, 0.3, 'sine', 0.07, pan); },
@@ -700,13 +656,13 @@ renderer.domElement.addEventListener('pointerdown', e => {
 });
 const look = new THREE.Vector3();
 function poseDesk() {
-  const w = Math.min(0.24, 0.17 * camera.aspect);
-  deskBlaster.position.set(w, -0.2, -0.55);
+  const w = Math.min(0.4, 0.24 * camera.aspect);
+  deskBlaster.position.set(w, -0.3, -0.6);
   camera.updateMatrixWorld();
   ray.setFromCamera(mouse, camera);
   look.copy(ray.ray.direction).multiplyScalar(11).add(camera.position);
   camera.worldToLocal(look);
-  deskBlaster.rotation.set(Math.atan2(look.y + 0.2, -look.z), -Math.atan2(look.x - w, -look.z), 0, 'YXZ');
+  deskBlaster.rotation.set(Math.atan2(look.y + 0.3, -look.z), -Math.atan2(look.x - w, -look.z), 0, 'YXZ');
   deskBlaster.updateMatrixWorld();
 }
 function resize() {
@@ -802,7 +758,7 @@ renderer.setAnimationLoop((now, frame) => {
   } else poseDesk();
   if (!paused) {
     step(dt); stepBolts(dt); farSparks.step(dt); roomSparks.step(dt); stepLabels(dt); stepWindow(dt);
-    for (const c of clouds) c.position.x = (c.position.x + dt * 0.25 + 60) % 120 - 60;
+    for (const m of theme.movers) m.position.x = (m.position.x + dt * theme.speed + 60) % 120 - 60;
   }
   for (const b of blasters) {
     b.cool -= dt; b.kick = Math.max(0, b.kick - dt * 9);
@@ -812,5 +768,7 @@ renderer.setAnimationLoop((now, frame) => {
 });
 
 await Promise.race([document.fonts.load('40px Lilita').catch(() => {}), new Promise(r => setTimeout(r, 2500))]);
+for (const t of THEMES) buildTheme(t).frameShape = makeFrame(t);
+setTheme(load('lantern-theme'));
 deskView(); seal(); setupVR();
-if (location.hash === '#test') self.range = { game, cells, room, getDist: () => dist, camera, world, renderer, blasters, targets: () => targets, THREE };
+if (location.hash === '#test') self.range = { game, THEMES, setTheme, addTarget, getTheme: () => theme.id, cells, room, getDist: () => dist, camera, world, renderer, blasters, targets: () => targets, THREE };
