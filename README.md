@@ -29,6 +29,10 @@ Every theme has the same five targets in its own shapes, with the same sizes, sp
 
 Hits in a row multiply points: x2 at 5, x3 at 10, x4 at 20.
 
+## High scores
+
+Each level keeps its top five. When a score makes the table, shoot three letters and then END, or shoot a name used lately and then END. Shoot **High scores** on the menu to see the table. Scores are saved in the browser of the headset that played, and are not sent anywhere.
+
 ## Files
 
 `game.js` is the game, with the settings that are easy to change at the top. `themes.js` holds the themes, and `shapes.js` the helpers that build them. There is no build step.

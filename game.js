@@ -98,8 +98,8 @@ class Sign {
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.t, transparent: true }));
     if (!near) beyond(this.mesh.material);
   }
-  board(fill, edge) {
-    const { g, c } = this, e = c.height * 0.05;
+  board(fill, edge, thick = 0.05) {
+    const { g, c } = this, e = c.height * thick;
     g.clearRect(0, 0, c.width, c.height);
     g.beginPath(); g.roundRect(e, e, c.width - e * 2, c.height - e * 2, c.height * 0.16);
     g.fillStyle = fill; g.fill();
@@ -272,13 +272,26 @@ function removeTarget(t) {
 /* Signs on the menu are targets too: shoot one to start. */
 const menuSigns = Object.entries(LEVELS).map(([id, L], i) => {
   const s = new Sign(1.9, 1.1);
-  return { kind: 'sign', id, L, s, mesh: s.mesh, x: (i - 1) * 2.25, half: [0.95, 0.55], tint: L.color };
+  return { kind: 'sign', id, L, s, mesh: s.mesh, x: (i - 1) * 2.25, up: -0.1, half: [0.95, 0.55], tint: L.color, act: () => startRound(id) };
 });
 const themeSigns = THEMES.map((look, i) => {
   const s = new Sign(1.55, 0.72);
-  return { kind: 'sign', look, s, mesh: s.mesh, x: (i - (THEMES.length - 1) / 2) * 1.75, half: [0.775, 0.36], tint: look.ui.edge };
+  return { kind: 'sign', look, s, mesh: s.mesh, x: (i - (THEMES.length - 1) / 2) * 1.75, up: -1.35, half: [0.775, 0.36], tint: look.ui.edge,
+    act: () => { setTheme(look.id); toMenu(); sound.star(0); } };
 });
-const signHeight = t => eye - (t.look ? 1.35 : 0.1);
+// Put signs up to be shot. `up` is their height above or below the player's eyes.
+function hang(signs) {
+  for (const t of signs) { t.mesh.position.set(t.x, eye + t.up, -6); world.add(t.mesh); targets.push(t); }
+}
+function makeSign(name, w, h, x, up, act) {
+  const s = new Sign(w, h);
+  return { kind: 'sign', name, s, mesh: s.mesh, x, up, half: [w / 2, h / 2], act };
+}
+function paint(t, size = 0.5, name = t.name) {
+  const { fill, edge } = theme.ui;
+  t.s.board(fill, edge); t.s.text(name, 0.5, 0.52, size, edge); t.s.done(); t.tint = edge;
+}
+const scoresSign = makeSign('High scores', 2.3, 0.5, 0, -2.1, () => showScores(null));
 function drawThemeSigns() { // each sign wears its own theme's colours, and the chosen one is filled in
   for (const { s, look } of themeSigns) {
     const on = look === theme, { fill, edge } = look.ui;
@@ -289,16 +302,14 @@ function drawThemeSigns() { // each sign wears its own theme's colours, and the 
 }
 function showMenu() {
   drawThemeSigns();
-  for (const t of themeSigns) { t.mesh.position.set(t.x, signHeight(t), -6); world.add(t.mesh); targets.push(t); }
+  paint(scoresSign, 0.56);
   for (const m of menuSigns) {
     m.s.board(theme.ui.fill, m.L.color);
     m.s.text(m.L.name, 0.5, 0.4, 0.34, m.L.color);
     m.s.text(best(m.id) ? `Best ${best(m.id)}` : { rookie: 'Big and slow', regular: 'Just right', pro: 'Small and fast' }[m.id], 0.5, 0.73, 0.17, '#fff4dc');
     m.s.done();
-    m.mesh.position.set(m.x, signHeight(m), -6);
-    world.add(m.mesh);
-    targets.push(m);
   }
+  hang([...menuSigns, ...themeSigns, scoresSign]);
 }
 
 /* ---------- Best scores and the chosen theme, kept in this browser ---------- */
@@ -307,6 +318,93 @@ const load = key => { try { return localStorage.getItem(key) ?? memory[key]; } c
 const save = (key, v) => { memory[key] = v; try { localStorage.setItem(key, v); } catch { /* private mode */ } };
 const best = id => +load('lantern-best-' + id) || 0;
 const saveBest = (id, n) => save('lantern-best-' + id, n);
+
+/* ---------- High scores, with three initials like an old arcade machine ---------- */
+const KEEP = 5; // scores kept for each level
+const panel = new Sign(9, 3.6);
+panel.mesh.visible = false;
+world.add(panel.mesh);
+function readScores() {
+  let all = {};
+  try { all = JSON.parse(load('lantern-scores')) || {}; } catch { /* none yet */ }
+  for (const id in LEVELS) {
+    if (!Array.isArray(all[id])) all[id] = best(id) ? [{ who: '???', score: best(id) }] : []; // a best from before there were initials
+  }
+  return all;
+}
+const makesTable = (id, score) => { const list = readScores()[id]; return score > 0 && (list.length < KEEP || score > list[KEEP - 1].score); };
+function addScore(id, who, score) { // returns the row it landed on
+  const all = readScores(), entry = { who, score };
+  // After equal scores, so whoever got there first stays ahead.
+  const at = all[id].findIndex(e => e.score < score), row = at < 0 ? all[id].length : at;
+  all[id].splice(row, 0, entry);
+  all[id].length = Math.min(KEEP, all[id].length);
+  save('lantern-scores', JSON.stringify(all));
+  return row;
+}
+const backSign = makeSign('', 2.3, 0.56, 0, -2.3, () => (game.fresh ? seal() : toMenu()));
+function showScores(fresh) { // fresh: { id, row } of a score just added, or {} after a round without one
+  clearTargets();
+  game.state = 'scores'; game.fresh = fresh; game.wait = 12;
+  const all = readScores(), { fill, edge, label } = theme.ui;
+  panel.board(fill, edge, 0.02);
+  Object.entries(LEVELS).forEach(([id, L], i) => {
+    const x = 0.5 + (i - 1) * 0.31;
+    panel.text(L.name, x, 0.14, 0.12, L.color);
+    for (let row = 0; row < KEEP; row++) {
+      const e = all[id][row], y = 0.3 + row * 0.13, mine = fresh?.id === id && fresh.row === row, c = mine ? edge : e ? '#fff4dc' : label;
+      if (mine) { panel.g.fillStyle = '#ffffff33'; panel.g.fillRect((x - 0.14) * panel.c.width, (y - 0.062) * panel.c.height, 0.28 * panel.c.width, 0.124 * panel.c.height); }
+      panel.text(row + 1, x - 0.115, y, 0.09, label);
+      panel.text(e ? e.who : '---', x - 0.03, y, 0.105, c);
+      panel.text(e ? e.score : '0', x + 0.125, y, 0.105, c, 'right');
+    }
+  });
+  panel.done(); panel.mesh.visible = true;
+  paint(backSign, 0.5, fresh ? 'Next player' : 'Back');
+  hang([backSign]);
+  drawBoard();
+}
+
+let typed = '';
+const slots = new Sign(2.2, 0.75);
+slots.mesh.visible = false;
+world.add(slots.mesh);
+const recent = () => (load('lantern-names') || '').split(',').filter(Boolean);
+const keys = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'DEL'].map((k, i) =>
+  makeSign(k, 0.72, 0.6, (i % 9 - 4) * 0.8, -0.3 - Math.floor(i / 9) * 0.68, () => {
+    if (k === 'DEL') typed = typed.slice(0, -1);
+    else if (typed.length < 3) typed += k;
+    drawSlots();
+  }));
+const endKey = makeSign('END', 1.4, 0.75, 1.15, 0.5, () => { if (typed) enterName(); });
+const nameSigns = [...Array(5)].map((_, i) => {
+  const t = makeSign('', 1.25, 0.5, 0, -2.3, () => { typed = t.name; drawSlots(); });
+  return t;
+});
+function drawSlots() {
+  const { fill, edge, label } = theme.ui;
+  slots.board(fill, '#ffffff');
+  for (let i = 0; i < 3; i++) slots.text(typed[i] || '_', 0.22 + i * 0.28, typed[i] ? 0.54 : 0.36, 0.74, typed[i] ? edge : label);
+  slots.done();
+}
+function askName() {
+  clearTargets();
+  game.state = 'name'; typed = '';
+  for (const k of keys) paint(k, k.name === 'DEL' ? 0.42 : 0.66);
+  paint(endKey, 0.55);
+  // Names used lately can be picked with one shot.
+  const names = recent().slice(0, 5), quick = nameSigns.slice(0, names.length);
+  quick.forEach((t, i) => { t.name = names[i]; t.x = (i - (names.length - 1) / 2) * 1.4; paint(t, 0.6); });
+  hang([...keys, endKey, ...quick]);
+  slots.mesh.position.set(-0.8, eye + 0.5, -6); slots.mesh.visible = true;
+  drawSlots(); drawBoard();
+}
+function keepName() {
+  const who = typed.padEnd(3, ' ').trim() || '???', row = addScore(game.level, who, game.last.score);
+  if (who !== '???') save('lantern-names', [who, ...recent().filter(n => n !== who)].slice(0, 5).join(','));
+  return { id: game.level, row };
+}
+function enterName() { sound.finish(); buzz(null, 0.8, 150); showScores(keepName()); }
 
 /* ---------- Game flow ---------- */
 const game = { state: 'break', level: 'regular', left: ROUND, score: 0, streak: 0, top: 0, shots: 0, hits: 0, spawn: 0, wait: 0, last: null, id: 0 };
@@ -318,6 +416,11 @@ function drawBoard() {
     b.text('Score', 0.17, 0.24, 0.13, label); b.text(game.score, 0.17, 0.6, 0.36, '#fff4dc');
     b.text('Time', 0.5, 0.24, 0.13, label); b.text(Math.ceil(game.left), 0.5, 0.6, 0.46, game.left <= 10 ? '#ff8a73' : edge);
     b.text('Streak ' + game.streak, 0.83, 0.24, 0.13, label); b.text('x' + times(), 0.83, 0.6, 0.36, '#fff4dc');
+  } else if (game.state === 'name') {
+    b.text(`${game.last.score} points`, 0.5, 0.36, 0.3, edge);
+    b.text('Shoot 3 letters, then END', 0.5, 0.73, 0.15, '#fff4dc');
+  } else if (game.state === 'scores') {
+    b.text('High scores', 0.5, 0.5, 0.36, edge);
   } else if (game.last) {
     const l = game.last;
     b.text(l.record ? 'New best!' : 'Time’s up!', 0.5, 0.2, 0.17, l.record ? edge : label);
@@ -334,9 +437,13 @@ function placeBoards() {
   board.mesh.rotation.x = 0.18;
   big.mesh.position.set(0, eye + 0.3, -6);
   high = eye + 0.05; zoom = dist / 2;
-  for (const t of targets) if (t.kind === 'sign') t.mesh.position.y = signHeight(t);
+  for (const t of targets) if (t.kind === 'sign') t.mesh.position.y = eye + t.up;
+  panel.mesh.position.set(0, eye - 0.75, -8);
 }
-function clearTargets() { while (targets.length) removeTarget(targets[0]); }
+function clearTargets() { // also puts away the high score screens
+  panel.mesh.visible = slots.mesh.visible = false;
+  while (targets.length) removeTarget(targets[0]);
+}
 function toMenu() {
   clearTargets();
   game.state = 'menu';
@@ -363,7 +470,8 @@ function endRound() {
   game.last = { score: game.score, name: L.name, record, top: game.top, acc: game.shots ? Math.round(game.hits / game.shots * 100) : 0 };
   for (const t of targets) burst(t.mesh.position, t.tint || '#fff4dc', 5);
   clearTargets();
-  game.state = 'over'; game.wait = 5; // time to read the score before the wall closes
+  game.state = 'over'; game.wait = 3.5; // time to read the score, and for late shots to land
+  for (const b of blasters) b.beam.scale.z = 8;
   sound.finish(); buzz(null, 0.7, 250); drawBoard();
 }
 function pickKind() {
@@ -393,6 +501,9 @@ function step(dt) {
     if (game.left <= 0) endRound();
   } else if (game.state === 'over') {
     game.wait -= dt;
+    if (game.wait <= 0) { if (makesTable(game.level, game.last.score)) askName(); else showScores({}); }
+  } else if (game.state === 'scores' && game.fresh) {
+    game.wait -= dt; // after a round it moves on by itself
     if (game.wait <= 0) seal();
   }
   for (const t of [...targets]) if (t.kind !== 'sign' && moveTarget(t, dt)) removeTarget(t);
@@ -403,7 +514,7 @@ function hit(t, at, bolt) {
   const pan = THREE.MathUtils.clamp(at.x / 8, -1, 1);
   if (t.kind === 'sign') {
     burst(at, t.tint, 16); sound.pop(pan); buzz(bolt.src, 0.8, 80);
-    if (t.look) { setTheme(t.look.id); clearTargets(); toMenu(); sound.star(pan); } else startRound(t.id);
+    t.act();
     return;
   }
   removeTarget(t);
@@ -725,6 +836,8 @@ async function enter(mode) {
 }
 renderer.xr.addEventListener('sessionend', () => {
   paused = false; face = 0;
+  if (game.state === 'over') typed = '';
+  if (game.state === 'name' || (game.state === 'over' && makesTable(game.level, game.last.score))) keepName(); // do not lose a score
   if (game.state !== 'menu') game.last = null;
   deskView(); seal();
 });
@@ -770,5 +883,6 @@ renderer.setAnimationLoop((now, frame) => {
 await Promise.race([document.fonts.load('40px Lilita').catch(() => {}), new Promise(r => setTimeout(r, 2500))]);
 for (const t of THEMES) buildTheme(t).frameShape = makeFrame(t);
 setTheme(load('lantern-theme'));
+save('lantern-scores', JSON.stringify(readScores())); // carries old best scores over before the first round
 deskView(); seal(); setupVR();
-if (location.hash === '#test') self.range = { game, THEMES, setTheme, addTarget, getTheme: () => theme.id, cells, room, getDist: () => dist, camera, world, renderer, blasters, targets: () => targets, THREE };
+if (location.hash === '#test') self.range = { game, THEMES, setTheme, addTarget, getTheme: () => theme.id, readScores, addScore, showScores, getTyped: () => typed, cells, room, getDist: () => dist, camera, world, renderer, blasters, targets: () => targets, THREE };
